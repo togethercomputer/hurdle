@@ -56,11 +56,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Nutlope/hurdle.git"
+    "url": "git+https://github.com/togethercomputer/hurdle.git"
   },
-  "homepage": "https://github.com/Nutlope/hurdle#readme",
+  "homepage": "https://github.com/togethercomputer/hurdle#readme",
   "bugs": {
-    "url": "https://github.com/Nutlope/hurdle/issues"
+    "url": "https://github.com/togethercomputer/hurdle/issues"
   },
   "publishConfig": {
     "access": "public",

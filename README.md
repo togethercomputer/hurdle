@@ -138,7 +138,7 @@ Score with `code`, an LLM `judge`, or `hybrid` checks. See
 ## From source
 
 ```sh
-git clone https://github.com/Nutlope/hurdle.git
+git clone https://github.com/togethercomputer/hurdle.git
 cd hurdle
 cp .env.example .env.local
 npm run setup
