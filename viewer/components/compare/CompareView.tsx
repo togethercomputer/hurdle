@@ -1101,10 +1101,15 @@ function GridCell({ row, active, onSelect, showUnaudited }: { row: RowStats; act
     );
   }
 
+  const rowSig = twoProportionSignificance(row.cur.pass, row.cur.total, row.base.pass, row.base.total);
+  const rowPText = rowSig ? formatPValue(rowSig.pValue) : null;
+  const sigSuffix = rowSig && rowPText
+    ? ` (${rowPText}${rowSig.significant ? ", sig." : ""})`
+    : "";
   const title =
     row.change === "unscored" ? "No scored pairs on either side" :
-    changed ? `${frac(row.base)} → ${frac(row.cur)}, ${row.change}` :
-    `${frac(row.cur)}, unchanged${row.base.total === 0 ? " — no scored baseline" : ""}`;
+    changed ? `${frac(row.base)} → ${frac(row.cur)}, ${row.change}${sigSuffix}` :
+    `${frac(row.cur)}, unchanged${row.base.total === 0 ? " — no scored baseline" : sigSuffix}`;
   const promptTitle = row.promptChanged > 0
     ? `${row.promptChanged} pair${row.promptChanged === 1 ? " has" : "s have"} different prompts`
     : "";

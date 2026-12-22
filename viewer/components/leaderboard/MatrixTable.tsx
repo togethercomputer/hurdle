@@ -358,13 +358,7 @@ export function MatrixTable({ data }: { data: MatrixData }) {
                   })}
                   <td className="px-3 pr-5 py-3 align-middle border-l border-rule bg-surface/60 group-hover/row:bg-surface">
                     {rowTotal.total > 0 ? (
-                      <PassRateBar
-                        pct={Math.round((rowTotal.pass / rowTotal.total) * 100)}
-                        total={rowTotal.total}
-                        passCount={rowTotal.pass}
-                        sub={`${fmtTime(rowTotal.avgDurationSec)} · ${fmtCost(rowTotal.avgCostUsd)}`}
-                        emphasis
-                      />
+                      <TotalCellWithCi cell={rowTotal} />
                     ) : (
                       <span className="block text-right text-fg-faint">—</span>
                     )}
@@ -383,25 +377,13 @@ export function MatrixTable({ data }: { data: MatrixData }) {
                 }
                 return (
                   <td key={c.id} className="px-3 py-3">
-                    <PassRateBar
-                      pct={Math.round((ct.pass / ct.total) * 100)}
-                      total={ct.total}
-                      passCount={ct.pass}
-                      sub={`${fmtTime(ct.avgDurationSec)} · ${fmtCost(ct.avgCostUsd)}`}
-                      emphasis
-                    />
+                    <TotalCellWithCi cell={ct} />
                   </td>
                 );
               })}
               <td className="px-3 pr-5 py-3 border-l border-rule">
                 {grand.total > 0 ? (
-                  <PassRateBar
-                    pct={Math.round((grand.pass / grand.total) * 100)}
-                    total={grand.total}
-                    passCount={grand.pass}
-                    sub={`${fmtTime(grand.avgDurationSec)} · ${fmtCost(grand.avgCostUsd)}`}
-                    emphasis
-                  />
+                  <TotalCellWithCi cell={grand} />
                 ) : (
                   <span className="block text-right text-fg-faint">—</span>
                 )}
@@ -412,6 +394,32 @@ export function MatrixTable({ data }: { data: MatrixData }) {
       </div>
     </div>
     </TooltipProvider>
+  );
+}
+
+function TotalCellWithCi({ cell }: { cell: MatrixCell }) {
+  const ci = formatWilsonInterval(cell.pass, cell.total);
+  const bar = (
+    <PassRateBar
+      pct={Math.round((cell.pass / cell.total) * 100)}
+      total={cell.total}
+      passCount={cell.pass}
+      sub={`${fmtTime(cell.avgDurationSec)} · ${fmtCost(cell.avgCostUsd)}`}
+      emphasis
+    />
+  );
+  if (!ci) return bar;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<div className="cursor-default" />}>
+        {bar}
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6} className="max-w-xs">
+        <div className="text-[11px] tabular-nums opacity-75">
+          95% Wilson CI: {ci} ({cell.pass}/{cell.total})
+        </div>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
