@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { cn, formatDuration } from "@/lib/utils";
 import { PassRateBar } from "@/components/ui/PassRateBar";
+import { formatWilsonInterval } from "@/lib/pass-rate-stats.mjs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ExportMenu, type ExportFormat } from "@/components/ui/ExportMenu";
 import { MatrixSearch } from "./MatrixSearch";
@@ -317,35 +318,41 @@ export function MatrixTable({ data }: { data: MatrixData }) {
                     );
                     const linkClass = "block";
                     const failedCount = cell.total - cell.pass;
+                    const ci = formatWilsonInterval(cell.pass, cell.total);
                     return (
                       <td key={c.id} className="px-3 py-3 align-middle">
-                        {failedCount > 0 ? (
-                          <Tooltip>
-                            <TooltipTrigger render={<Link href={href} className={linkClass} />}>
-                              {bar}
-                            </TooltipTrigger>
-                            <TooltipContent side="top" sideOffset={6} className="max-w-xs">
-                              <div className="text-left">
-                                <div className="text-[12px] font-medium mb-1.5 opacity-60">
-                                  {failedCount}/{cell.total} failed
+                        <Tooltip>
+                          <TooltipTrigger render={<Link href={href} className={linkClass} />}>
+                            {bar}
+                          </TooltipTrigger>
+                          <TooltipContent side="top" sideOffset={6} className="max-w-xs">
+                            <div className="text-left">
+                              {ci && (
+                                <div className="text-[11px] tabular-nums opacity-75 mb-1">
+                                  95% Wilson CI: {ci} ({cell.pass}/{cell.total})
                                 </div>
-                                {cell.topFails && cell.topFails.length > 0 ? (
-                                  <ul className="space-y-1 text-[11px] leading-snug">
-                                    {cell.topFails.map((f, i) => (
-                                      <li key={i}>• {f}</li>
-                                    ))}
-                                  </ul>
-                                ) : (
-                                  <p className="text-[11px] leading-snug opacity-70">
-                                    No failure notes captured. Click to open the failing runs.
-                                  </p>
-                                )}
-                              </div>
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          <Link href={href} className={linkClass}>{bar}</Link>
-                        )}
+                              )}
+                              {failedCount > 0 && (
+                                <>
+                                  <div className="text-[12px] font-medium mb-1.5 opacity-60">
+                                    {failedCount}/{cell.total} failed
+                                  </div>
+                                  {cell.topFails && cell.topFails.length > 0 ? (
+                                    <ul className="space-y-1 text-[11px] leading-snug">
+                                      {cell.topFails.map((f, i) => (
+                                        <li key={i}>• {f}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="text-[11px] leading-snug opacity-70">
+                                      No failure notes captured. Click to open the failing runs.
+                                    </p>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </TooltipContent>
+                        </Tooltip>
                       </td>
                     );
                   })}
