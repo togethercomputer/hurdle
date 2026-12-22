@@ -8,6 +8,7 @@ import { AlertTriangle, ArrowLeftRight, ArrowRight, ExternalLink, X } from "luci
 import { MetaDot, PageHeader } from "@/components/shell/PageHeader";
 import { evalVersionDisplayNameById } from "@/lib/version-display";
 import { KpiStrip, tonePassRate, type Kpi } from "@/components/leaderboard/KpiStrip";
+import { formatPValue, formatWilsonInterval, twoProportionSignificance } from "@/lib/pass-rate-stats.mjs";
 import { StatusBadge, statusFromResult } from "@/components/ui/StatusBadge";
 import { VersionCombobox } from "@/components/ui/VersionCombobox";
 import { sameRecordedDefinition } from "@/lib/comparison-identity.mjs";
@@ -535,13 +536,27 @@ function buildKpis(metrics: KpiMetrics): Kpi[] {
     ? "Current minus baseline, including scored pairs with different prompts"
     : "Current minus baseline, over prompt-identical scored pairs";
 
+  const curCi = formatWilsonInterval(cur.pass, cur.total);
+  const sig = twoProportionSignificance(cur.pass, cur.total, base.pass, base.total);
+  const pText = sig ? formatPValue(sig.pValue) : null;
+  const passSub = cur.total > 0
+    ? [
+        `was ${pct(base)}%`,
+        curCi ? `95% CI ${curCi}` : null,
+        pText ? `${pText}${sig?.significant ? " · sig." : ""}` : null,
+      ].filter(Boolean).join(" · ")
+    : "No scored pairs";
+  const passDeltaTitle = sig && pText
+    ? `${deltaTitle} (two-sided ${sig.method === "fisher" ? "Fisher's exact" : "z-test"} ${pText}, ${sig.significant ? "statistically significant at α = 0.05" : "not statistically significant at α = 0.05"})`
+    : deltaTitle;
+
   return [
     {
       label: "Pass rate",
       value: cur.total > 0 ? `${pct(cur)}%` : "—",
-      sub: cur.total > 0 ? `was ${pct(base)}%` : "No scored pairs",
+      sub: passSub,
       tone: cur.total > 0 ? tonePassRate(pct(cur)) : "neutral",
-      delta: cur.total > 0 ? deltaChip(passDelta, (v) => `${v}pp`, "up-good", deltaTitle) : undefined,
+      delta: cur.total > 0 ? deltaChip(passDelta, (v) => `${v}pp`, "up-good", passDeltaTitle) : undefined,
     },
     {
       label: "Changed cells",
@@ -1086,10 +1101,15 @@ function GridCell({ row, active, onSelect, showUnaudited }: { row: RowStats; act
     );
   }
 
+  const rowSig = twoProportionSignificance(row.cur.pass, row.cur.total, row.base.pass, row.base.total);
+  const rowPText = rowSig ? formatPValue(rowSig.pValue) : null;
+  const sigSuffix = rowSig && rowPText
+    ? ` (${rowPText}${rowSig.significant ? ", sig." : ""})`
+    : "";
   const title =
     row.change === "unscored" ? "No scored pairs on either side" :
-    changed ? `${frac(row.base)} → ${frac(row.cur)}, ${row.change}` :
-    `${frac(row.cur)}, unchanged${row.base.total === 0 ? " — no scored baseline" : ""}`;
+    changed ? `${frac(row.base)} → ${frac(row.cur)}, ${row.change}${sigSuffix}` :
+    `${frac(row.cur)}, unchanged${row.base.total === 0 ? " — no scored baseline" : sigSuffix}`;
   const promptTitle = row.promptChanged > 0
     ? `${row.promptChanged} pair${row.promptChanged === 1 ? " has" : "s have"} different prompts`
     : "";

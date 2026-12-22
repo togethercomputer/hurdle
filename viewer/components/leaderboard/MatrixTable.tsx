@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { cn, formatDuration } from "@/lib/utils";
 import { PassRateBar } from "@/components/ui/PassRateBar";
+import { formatWilsonInterval } from "@/lib/pass-rate-stats.mjs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ExportMenu, type ExportFormat } from "@/components/ui/ExportMenu";
 import { MatrixSearch } from "./MatrixSearch";
@@ -317,47 +318,47 @@ export function MatrixTable({ data }: { data: MatrixData }) {
                     );
                     const linkClass = "block";
                     const failedCount = cell.total - cell.pass;
+                    const ci = formatWilsonInterval(cell.pass, cell.total);
                     return (
                       <td key={c.id} className="px-3 py-3 align-middle">
-                        {failedCount > 0 ? (
-                          <Tooltip>
-                            <TooltipTrigger render={<Link href={href} className={linkClass} />}>
-                              {bar}
-                            </TooltipTrigger>
-                            <TooltipContent side="top" sideOffset={6} className="max-w-xs">
-                              <div className="text-left">
-                                <div className="text-[12px] font-medium mb-1.5 opacity-60">
-                                  {failedCount}/{cell.total} failed
+                        <Tooltip>
+                          <TooltipTrigger render={<Link href={href} className={linkClass} />}>
+                            {bar}
+                          </TooltipTrigger>
+                          <TooltipContent side="top" sideOffset={6} className="max-w-xs">
+                            <div className="text-left">
+                              {ci && (
+                                <div className="text-[11px] tabular-nums opacity-75 mb-1">
+                                  95% Wilson CI: {ci} ({cell.pass}/{cell.total})
                                 </div>
-                                {cell.topFails && cell.topFails.length > 0 ? (
-                                  <ul className="space-y-1 text-[11px] leading-snug">
-                                    {cell.topFails.map((f, i) => (
-                                      <li key={i}>• {f}</li>
-                                    ))}
-                                  </ul>
-                                ) : (
-                                  <p className="text-[11px] leading-snug opacity-70">
-                                    No failure notes captured. Click to open the failing runs.
-                                  </p>
-                                )}
-                              </div>
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          <Link href={href} className={linkClass}>{bar}</Link>
-                        )}
+                              )}
+                              {failedCount > 0 && (
+                                <>
+                                  <div className="text-[12px] font-medium mb-1.5 opacity-60">
+                                    {failedCount}/{cell.total} failed
+                                  </div>
+                                  {cell.topFails && cell.topFails.length > 0 ? (
+                                    <ul className="space-y-1 text-[11px] leading-snug">
+                                      {cell.topFails.map((f, i) => (
+                                        <li key={i}>• {f}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="text-[11px] leading-snug opacity-70">
+                                      No failure notes captured. Click to open the failing runs.
+                                    </p>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </TooltipContent>
+                        </Tooltip>
                       </td>
                     );
                   })}
                   <td className="px-3 pr-5 py-3 align-middle border-l border-rule bg-surface/60 group-hover/row:bg-surface">
                     {rowTotal.total > 0 ? (
-                      <PassRateBar
-                        pct={Math.round((rowTotal.pass / rowTotal.total) * 100)}
-                        total={rowTotal.total}
-                        passCount={rowTotal.pass}
-                        sub={`${fmtTime(rowTotal.avgDurationSec)} · ${fmtCost(rowTotal.avgCostUsd)}`}
-                        emphasis
-                      />
+                      <TotalCellWithCi cell={rowTotal} />
                     ) : (
                       <span className="block text-right text-fg-faint">—</span>
                     )}
@@ -376,25 +377,13 @@ export function MatrixTable({ data }: { data: MatrixData }) {
                 }
                 return (
                   <td key={c.id} className="px-3 py-3">
-                    <PassRateBar
-                      pct={Math.round((ct.pass / ct.total) * 100)}
-                      total={ct.total}
-                      passCount={ct.pass}
-                      sub={`${fmtTime(ct.avgDurationSec)} · ${fmtCost(ct.avgCostUsd)}`}
-                      emphasis
-                    />
+                    <TotalCellWithCi cell={ct} />
                   </td>
                 );
               })}
               <td className="px-3 pr-5 py-3 border-l border-rule">
                 {grand.total > 0 ? (
-                  <PassRateBar
-                    pct={Math.round((grand.pass / grand.total) * 100)}
-                    total={grand.total}
-                    passCount={grand.pass}
-                    sub={`${fmtTime(grand.avgDurationSec)} · ${fmtCost(grand.avgCostUsd)}`}
-                    emphasis
-                  />
+                  <TotalCellWithCi cell={grand} />
                 ) : (
                   <span className="block text-right text-fg-faint">—</span>
                 )}
@@ -405,6 +394,32 @@ export function MatrixTable({ data }: { data: MatrixData }) {
       </div>
     </div>
     </TooltipProvider>
+  );
+}
+
+function TotalCellWithCi({ cell }: { cell: MatrixCell }) {
+  const ci = formatWilsonInterval(cell.pass, cell.total);
+  const bar = (
+    <PassRateBar
+      pct={Math.round((cell.pass / cell.total) * 100)}
+      total={cell.total}
+      passCount={cell.pass}
+      sub={`${fmtTime(cell.avgDurationSec)} · ${fmtCost(cell.avgCostUsd)}`}
+      emphasis
+    />
+  );
+  if (!ci) return bar;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<div className="cursor-default" />}>
+        {bar}
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6} className="max-w-xs">
+        <div className="text-[11px] tabular-nums opacity-75">
+          95% Wilson CI: {ci} ({cell.pass}/{cell.total})
+        </div>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
