@@ -10,8 +10,23 @@ import { evalVersionDisplayNameById } from "@/lib/version-display";
 import { KpiStrip, tonePassRate, type Kpi } from "@/components/leaderboard/KpiStrip";
 import { StatusBadge, statusFromResult } from "@/components/ui/StatusBadge";
 import { VersionCombobox } from "@/components/ui/VersionCombobox";
-import { sameRecordedDefinition } from "@/lib/comparison-identity.mjs";
-import { cn, formatDuration, formatModel } from "@/lib/utils";
+import {
+  aggregatePairs,
+  buildCompareModel,
+  isCountable,
+  pct,
+} from "@/lib/compare-model.mjs";
+import type {
+  CompareModel,
+  ComparePair,
+  CompareSession,
+  RowStats,
+  Segment,
+  SideStats,
+} from "@/lib/compare-model.mjs";
+import { cn, formatDuration } from "@/lib/utils";
+
+export type { CompareSession } from "@/lib/compare-model.mjs";
 
 export type CompareVersionOption = {
   id: string;
@@ -20,103 +35,6 @@ export type CompareVersionOption = {
   kind?: "weekly" | "experiment" | "smoke" | null;
   runAt?: string | null;
   createdAt?: string | null;
-};
-
-export type CompareSession = {
-  id: string;
-  version: string;
-  run: string;
-  agent: string;
-  agentName: string;
-  model: string;
-  modelResolved: string | null;
-  configId: string;
-  configLabel: string;
-  configDir: string;
-  task: string;
-  taskName: string;
-  durationSec: number;
-  passed: boolean | null;
-  result: string | null;
-  rawResult?: string | null;
-  auditVerdict: string | null;
-  costUsd: number | null;
-  costSource?: "reported" | "estimated" | "unavailable";
-  mcpCalls: number;
-  mcpMethods: string[];
-  toolVersions?: unknown;
-  prompt: string;
-  gradingCriteria: string | null;
-  snapshotFingerprint?: string;
-};
-
-// Direction is fixed: `base` is the older version (left), `cur` is the newer
-// (right). Every delta on this page is cur − base, colored by better/worse.
-type ComparePair = {
-  key: string;
-  segmentKey: string;
-  rowKey: string;
-  cur: CompareSession;
-  base: CompareSession;
-  promptChanged: boolean;
-  definitionChanged: boolean;
-  bothScored: boolean;
-  unaudited: boolean;
-};
-
-type SideStats = {
-  pass: number;
-  total: number;
-  durationTotal: number;
-  durationCount: number;
-  costTotal: number;
-  costCount: number;
-};
-
-type RowChange = "regressed" | "improved" | "held" | "unscored" | "excluded";
-
-type RowStats = {
-  key: string;
-  task: string;
-  taskName: string;
-  configId: string;
-  configLabel: string;
-  cur: SideStats;
-  base: SideStats;
-  pairs: ComparePair[];
-  promptChanged: number;
-  definitionChanged: number;
-  unaudited: number;
-  unscored: number;
-  change: RowChange;
-};
-
-type Segment = {
-  key: string;
-  label: string;
-  agentName: string;
-  modelLabel: string;
-  runner: string;
-  rows: RowStats[];
-  configs: { id: string; label: string }[];
-  tasks: { task: string; taskName: string; byConfig: Map<string, RowStats> }[];
-};
-
-type CompareModel = {
-  pairs: ComparePair[];
-  matchedPairs: number;
-  promptChanged: number;
-  definitionChangedPairs: number;
-  duplicateKeys: number;
-  unpairedCur: number;
-  unpairedBase: number;
-  unauditedPairs: number;
-  scoredPairs: ComparePair[];
-  segments: Segment[];
-  changes: { segment: Segment; row: RowStats }[];
-  scoredCells: number;
-  heldCells: number;
-  includePromptChanges: boolean;
 };
 
 type KpiMetrics = {
@@ -133,10 +51,6 @@ function readString(value: unknown): string | null {
 
 function toolVersionsRecord(raw: unknown): Record<string, unknown> {
   return raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-}
-
-function runnerOf(session: CompareSession): string {
-  return readString(toolVersionsRecord(session.toolVersions).runner) || "";
 }
 
 function docsMeta(session: CompareSession): Record<string, unknown> | null {
@@ -190,26 +104,6 @@ function changeSummary(regressed: number, improved: number): string | null {
   return parts.length > 0 ? parts.join(", ") : null;
 }
 
-function modelKey(session: CompareSession): string {
-  return session.modelResolved || session.model || "";
-}
-
-function segmentKey(session: CompareSession): string {
-  return [session.agent, modelKey(session), runnerOf(session)].join("\x1f");
-}
-
-function pairKey(session: CompareSession): string {
-  return [segmentKey(session), session.task, session.configDir, session.run].join("\x1f");
-}
-
-function rowKey(session: CompareSession): string {
-  return [session.task, session.configDir].join("\x1f");
-}
-
-function isScoredResult(result: string | null | undefined): boolean {
-  return result === "pass" || result === "fail" || result === "incomplete";
-}
-
 function isCliTask(slug: string): boolean {
   return /^cli:|-cli$/.test(slug);
 }
@@ -235,28 +129,6 @@ function filterSessions(
     if (filters.category === "general" && isCliTask(session.task)) return false;
     return true;
   });
-}
-
-function emptyStats(): SideStats {
-  return { pass: 0, total: 0, durationTotal: 0, durationCount: 0, costTotal: 0, costCount: 0 };
-}
-
-function addSide(stats: SideStats, session: CompareSession) {
-  if (!isScoredResult(session.result) || session.passed == null) return;
-  stats.total += 1;
-  if (session.passed) stats.pass += 1;
-  if (session.durationSec > 0) {
-    stats.durationTotal += session.durationSec;
-    stats.durationCount += 1;
-  }
-  if (session.costUsd !== null && session.costUsd >= 0) {
-    stats.costTotal += session.costUsd;
-    stats.costCount += 1;
-  }
-}
-
-function pct(stats: SideStats): number {
-  return stats.total > 0 ? Math.round((stats.pass / stats.total) * 100) : 0;
 }
 
 function avgDuration(stats: SideStats): number {
@@ -290,194 +162,6 @@ function fmtSignedCost(value: number): string {
 
 function frac(stats: SideStats): string {
   return `${stats.pass}/${stats.total}`;
-}
-
-// Prompt differences are filtered before this check unless the user explicitly
-// opts in. Rubric differences always remain excluded from score deltas.
-function isCountable(pair: ComparePair): boolean {
-  return pair.bothScored && !pair.definitionChanged;
-}
-
-function classifyRow(row: RowStats): RowChange {
-  if (row.pairs.length > 0 && row.pairs.every((pair) => pair.definitionChanged)) return "excluded";
-  if (row.cur.total === 0 && row.base.total === 0) return "unscored";
-  if (row.cur.total === 0 || row.base.total === 0) return "held";
-  const delta = pct(row.cur) - pct(row.base);
-  if (delta < 0) return "regressed";
-  if (delta > 0) return "improved";
-  return "held";
-}
-
-function buildCompareModel(
-  sessionsCur: CompareSession[],
-  sessionsBase: CompareSession[],
-  includePromptChanges: boolean,
-): CompareModel {
-  const byBase = new Map<string, CompareSession>();
-  const duplicateKeys = new Set<string>();
-  for (const session of sessionsBase) {
-    const key = pairKey(session);
-    if (byBase.has(key)) duplicateKeys.add(key);
-    else byBase.set(key, session);
-  }
-
-  const seenBase = new Set<string>();
-  const pairs: ComparePair[] = [];
-  let promptChanged = 0;
-  let definitionChangedPairs = 0;
-  let unpairedCur = 0;
-
-  for (const cur of sessionsCur) {
-    const key = pairKey(cur);
-    const base = byBase.get(key);
-    if (!base || duplicateKeys.has(key)) {
-      unpairedCur += 1;
-      continue;
-    }
-    seenBase.add(key);
-    const pair: ComparePair = {
-      key,
-      segmentKey: segmentKey(cur),
-      rowKey: rowKey(cur),
-      cur,
-      base,
-      promptChanged: (cur.prompt || "") !== (base.prompt || ""),
-      definitionChanged: !sameRecordedDefinition(cur, base) || (cur.gradingCriteria || "") !== (base.gradingCriteria || ""),
-      bothScored: isScoredResult(cur.result) && isScoredResult(base.result) && cur.passed != null && base.passed != null,
-      unaudited: !cur.auditVerdict || !base.auditVerdict,
-    };
-    if (pair.promptChanged) promptChanged += 1;
-    pairs.push(pair);
-  }
-
-  let unpairedBase = 0;
-  for (const session of sessionsBase) {
-    const key = pairKey(session);
-    if (!seenBase.has(key) && !duplicateKeys.has(key)) unpairedBase += 1;
-  }
-
-  const comparablePairs = pairs.filter((pair) => includePromptChanges || !pair.promptChanged);
-  definitionChangedPairs = comparablePairs.filter((pair) => pair.definitionChanged).length;
-  const scoredPairs = comparablePairs.filter(isCountable);
-  const unauditedPairs = comparablePairs.filter((pair) => pair.unaudited).length;
-  const rowsBySegment = new Map<string, Map<string, RowStats>>();
-
-  for (const pair of comparablePairs) {
-    let rows = rowsBySegment.get(pair.segmentKey);
-    if (!rows) {
-      rows = new Map();
-      rowsBySegment.set(pair.segmentKey, rows);
-    }
-    let row = rows.get(pair.rowKey);
-    if (!row) {
-      row = {
-        key: `${pair.segmentKey}\x1f${pair.rowKey}`,
-        task: pair.cur.task,
-        taskName: pair.cur.taskName || pair.cur.task,
-        configId: pair.cur.configDir,
-        configLabel: pair.cur.configLabel || pair.cur.configId || pair.cur.configDir,
-        cur: emptyStats(),
-        base: emptyStats(),
-        pairs: [],
-        promptChanged: 0,
-        definitionChanged: 0,
-        unaudited: 0,
-        unscored: 0,
-        change: "held",
-      };
-      rows.set(pair.rowKey, row);
-    }
-    row.pairs.push(pair);
-    if (pair.promptChanged) row.promptChanged += 1;
-    if (pair.definitionChanged) row.definitionChanged += 1;
-    if (pair.unaudited) row.unaudited += 1;
-    if (!pair.bothScored) row.unscored += 1;
-    if (isCountable(pair)) {
-      addSide(row.cur, pair.cur);
-      addSide(row.base, pair.base);
-    }
-  }
-
-  const segments: Segment[] = [...rowsBySegment.entries()]
-    .map(([key, rowMap]) => {
-      const rows = [...rowMap.values()]
-        .map((row) => ({ ...row, change: classifyRow(row) }))
-        .sort((x, y) => x.task.localeCompare(y.task) || x.configId.localeCompare(y.configId));
-      const sample = rows[0]?.pairs[0]?.cur;
-      const agentName = sample ? sample.agentName || sample.agent : "unknown agent";
-      const modelLabel = sample ? formatModel(sample.model, sample.modelResolved) || modelKey(sample) || "unknown" : "unknown";
-      const runner = sample ? runnerOf(sample) : "";
-
-      const configMap = new Map<string, string>();
-      for (const row of rows) if (!configMap.has(row.configId)) configMap.set(row.configId, row.configLabel);
-      const configs = [...configMap.entries()]
-        .map(([id, label]) => ({ id, label }))
-        .sort((x, y) => x.id.localeCompare(y.id));
-
-      const taskMap = new Map<string, { task: string; taskName: string; byConfig: Map<string, RowStats> }>();
-      for (const row of rows) {
-        let entry = taskMap.get(row.task);
-        if (!entry) {
-          entry = { task: row.task, taskName: row.taskName, byConfig: new Map() };
-          taskMap.set(row.task, entry);
-        }
-        entry.byConfig.set(row.configId, row);
-      }
-
-      return {
-        key,
-        label: `${agentName} · ${modelLabel} · ${runner ? `Runner ${runner}` : "Runner not recorded"}`,
-        agentName,
-        modelLabel,
-        runner,
-        rows,
-        configs,
-        tasks: [...taskMap.values()].sort((x, y) => x.task.localeCompare(y.task)),
-      };
-    })
-    .sort((x, y) => x.label.localeCompare(y.label));
-
-  const changes: { segment: Segment; row: RowStats }[] = [];
-  let scoredCells = 0;
-  let heldCells = 0;
-  for (const segment of segments) {
-    for (const row of segment.rows) {
-      if (row.change === "regressed" || row.change === "improved") changes.push({ segment, row });
-      if (row.change === "regressed" || row.change === "improved" || row.change === "held") {
-        if (row.cur.total > 0 && row.base.total > 0) {
-          scoredCells += 1;
-          if (row.change === "held") heldCells += 1;
-        }
-      }
-    }
-  }
-  changes.sort((x, y) => {
-    if (x.row.change !== y.row.change) return x.row.change === "regressed" ? -1 : 1;
-    return x.row.task.localeCompare(y.row.task) || x.row.configId.localeCompare(y.row.configId);
-  });
-
-  return {
-    pairs: comparablePairs,
-    matchedPairs: pairs.length,
-    promptChanged,
-    definitionChangedPairs,
-    duplicateKeys: duplicateKeys.size,
-    unpairedCur,
-    unpairedBase,
-    unauditedPairs,
-    scoredPairs,
-    segments,
-    changes,
-    scoredCells,
-    heldCells,
-    includePromptChanges,
-  };
-}
-
-function aggregatePairs(pairs: ComparePair[], side: "cur" | "base"): SideStats {
-  const stats = emptyStats();
-  for (const pair of pairs) addSide(stats, pair[side]);
-  return stats;
 }
 
 function deltaChip(
